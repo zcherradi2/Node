@@ -1,48 +1,56 @@
+
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 
 # --- Configuration ---
-GRID_SIZE = 50      # Resolution of the points
-DIFFUSION_RATE = 0.2 
-FRAMES = 200
-INTERVAL = 50       # ms between frames
+POINTS_PER_ROW = 15
+DIFFUSION_RATE = 0.1
+FRAMES = 100
 
-# Initialize the grid with zeros (0.0)
-# We use a 2D array to represent the points
-grid = np.zeros((GRID_SIZE, GRID_SIZE))
+# Create coordinates for a triangular/hexagonal grid
+points = []
+for r in range(POINTS_PER_ROW):
+    for c in range(POINTS_PER_ROW):
+        # Offset every other row to create a triangular lattice
+        x = c + (0.5 if r % 2 else 0)
+        y = r * (np.sqrt(3) / 2)
+        points.append([x, y, 0.0]) # [x, y, value]
 
-# Add "Heat Sources" (Points with value 1.0)
-# This mimics the bold central triangle in your image
-mid = GRID_SIZE // 2
-grid[mid-2:mid+2, mid-2:mid+2] = 1.0
+points = np.array(points)
 
-# Setup the figure
-fig, ax = plt.subplots(figsize=(6, 6))
-im = ax.imshow(grid, cmap='inferno', interpolation='bilinear', vmin=0, vmax=1)
-ax.set_title("Point Radiation Simulation")
+# Set the central point to 1.0 (the "source")
+mid_idx = len(points) // 2
+points[mid_idx, 2] = 1.0
+
+# Setup Plot
+fig, ax = plt.subplots(figsize=(7, 7))
+scat = ax.scatter(points[:, 0], points[:, 1], c=points[:, 2], 
+                  s=300, cmap='viridis', edgecolors='white', vmin=0, vmax=0.5)
+
+ax.set_aspect('equal')
 plt.axis('off')
 
+def get_neighbors(idx, all_points, threshold=1.1):
+    """Finds indices of points within a certain distance."""
+    dists = np.linalg.norm(all_points[:, :2] - all_points[idx, :2], axis=1)
+    # Return indices where distance is small (neighbors) but not zero (itself)
+    return np.where((dists < threshold) & (dists > 0))[0]
+
 def update(frame):
-    global grid
-    # Create a copy to calculate the next state without interfering with current reads
-    next_grid = grid.copy()
+    global points
+    new_values = points[:, 2].copy()
     
-    # Iterate through discrete points (excluding edges)
-    for i in range(1, GRID_SIZE - 1):
-        for j in range(1, GRID_SIZE - 1):
-            # The "Radiation Rule": Point reads 4 neighbors (Up, Down, Left, Right)
-            neighbors_avg = (grid[i+1, j] + grid[i-1, j] + 
-                             grid[i, j+1] + grid[i, j-1]) / 4.0
-            
-            # Update the value based on the difference
-            next_grid[i, j] += DIFFUSION_RATE * (neighbors_avg - grid[i, j])
-            
-    grid = next_grid
-    im.set_array(grid)
-    return [im]
+    for i in range(len(points)):
+        neighbor_indices = get_neighbors(i, points)
+        if len(neighbor_indices) > 0:
+            avg_neighbor_val = np.mean(points[neighbor_indices, 2])
+            # Physics rule: change is proportional to the gradient
+            new_values[i] += DIFFUSION_RATE * (avg_neighbor_val - points[i, 2])
+    
+    points[:, 2] = new_values
+    scat.set_array(points[:, 2])
+    return [scat]
 
-# Run the animation
-ani = animation.FuncAnimation(fig, update, frames=FRAMES, interval=INTERVAL, blit=True)
-
+ani = animation.FuncAnimation(fig, update, frames=FRAMES, interval=100, blit=True)
 plt.show()
