@@ -7,6 +7,7 @@ import matplotlib.colors as mcolors
 W, H = 20, 20  # Width and Height of the boundary
 RADIATION_RATE = 0.1 
 GAMMA = 0.3
+DOT_SIZE = 50
 
 # 1. Create points exactly like before
 points = []
@@ -44,7 +45,7 @@ for i in range(len(points)):
 # --- The rest of the code stays exactly the same ---
 fig, ax = plt.subplots(figsize=(7, 7), facecolor='black')
 norm = mcolors.PowerNorm(gamma=GAMMA, vmin=0, vmax=0.05)
-scat = ax.scatter(coords[:, 0], coords[:, 1], c=values, s=150, cmap='magma', norm=norm)
+scat = ax.scatter(coords[:, 0], coords[:, 1], c=values, s=DOT_SIZE, cmap='magma', norm=norm)
 plt.axis('off')
 
 def update(frame):
