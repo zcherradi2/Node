@@ -4,12 +4,12 @@ import matplotlib.animation as animation
 import matplotlib.colors as mcolors
 
 # --- Configuration ---
-W, H = 20, 20  # Width and Height of the boundary
+W, H = 20, 20
 RADIATION_RATE = 0.05 
 GAMMA = 0.3
 DOT_SIZE = 50
 
-# 1. Create points exactly like before
+# 1. Create points
 points = []
 for r in range(H):
     for c in range(W):
@@ -22,74 +22,78 @@ coords = points[:, :2]
 values = points[:, 2]
 values[len(values) // 2] = 1.0
 
-# 2. THE SPECIFIC CHANGE: Non-Euclidean Neighbor Search
-neighbors_list = []
+# Boundaries for wrapping
 max_w = W
 max_h = H * (np.sqrt(3) / 2)
 
+# 2. Torus Neighbor Search
+neighbors_list = []
 for i in range(len(points)):
-    # Calculate distance including "Wrap Around"
     dx = np.abs(coords[:, 0] - coords[i, 0])
     dy = np.abs(coords[:, 1] - coords[i, 1])
-    
-    # If distance is more than half the map, the "shortcut" across the edge is shorter
     dx = np.minimum(dx, max_w - dx)
     dy = np.minimum(dy, max_h - dy)
-    
     dist = np.sqrt(dx**2 + dy**2)
-    
-    # Connect points that are close by (including across edges)
     indices = np.where((dist < 1.1) & (dist > 0))[0]
     neighbors_list.append(indices)
 
-# 3. Build triangle triples from the triangular lattice
+# 3. Build triangle triples
 triangle_set = set()
 for i in range(len(points)):
     neigh = neighbors_list[i]
-    for a_idx in range(len(neigh)):
-        for b_idx in range(a_idx + 1, len(neigh)):
-            j = neigh[a_idx]
-            k = neigh[b_idx]
-            if k in neighbors_list[j]:
-                d_ij = np.linalg.norm(coords[i] - coords[j])
-                d_ik = np.linalg.norm(coords[i] - coords[k])
-                d_jk = np.linalg.norm(coords[j] - coords[k])
-                if (np.isclose(d_ij, d_ik, atol=1e-3) and
-                    np.isclose(d_ij, d_jk, atol=1e-3)):
-                    triangle_set.add(tuple(sorted((i, j, k))))
+    for n1 in neigh:
+        for n2 in neigh:
+            if n1 < n2 and n1 in neighbors_list[n2]:
+                triangle_set.add(tuple(sorted((i, n1, n2))))
 
-triangles = np.array(list(triangle_set), dtype=int)
+triangles = np.array(list(triangle_set))
 
-fig, ax = plt.subplots(figsize=(7, 7), facecolor='black')
+# --- Visualization Setup ---
+fig, ax = plt.subplots(figsize=(8, 8), facecolor='black')
 norm = mcolors.PowerNorm(gamma=GAMMA, vmin=0, vmax=0.05)
-scat = ax.scatter(coords[:, 0], coords[:, 1], c=values, s=DOT_SIZE, cmap='magma', norm=norm)
-white_scatter = ax.scatter([], [], c='white', s=12, alpha=0.8, edgecolors='none')
+scat = ax.scatter(coords[:, 0], coords[:, 1], c=values, s=DOT_SIZE, cmap='magma', norm=norm, edgecolors='none')
+white_scatter = ax.scatter([], [], c='white', s=5, alpha=0.6)
 plt.axis('off')
+ax.set_xlim(-1, max_w + 1)
+ax.set_ylim(-1, max_h + 1)
 
 def update(frame):
     global values
+    # Radiation Logic
     delta = np.zeros_like(values)
     for i in range(len(values)):
         if values[i] > 1e-6:
-            share = (values[i] * RADIATION_RATE) / len(neighbors_list[i])
-            delta[i] -= values[i] * RADIATION_RATE
-            for n_idx in neighbors_list[i]:
-                delta[n_idx] += share
+            outflow = values[i] * RADIATION_RATE
+            delta[i] -= outflow
+            delta[neighbors_list[i]] += outflow / len(neighbors_list[i])
     values += delta
     scat.set_array(values)
 
-    # Compute weighted display points for each triangle
-    weights = values[triangles]
-    total_weight = np.sum(weights, axis=1)
-    centroid = np.mean(coords[triangles], axis=1)
-    zero_mask = total_weight == 0
-    total_weight = total_weight[:, np.newaxis]
-    total_weight[zero_mask, 0] = 1.0
-    weighted_coords = np.sum(coords[triangles] * weights[:, :, np.newaxis], axis=1) / total_weight
-    weighted_coords[zero_mask] = centroid[zero_mask]
-    white_scatter.set_offsets(weighted_coords)
+    # Visualization Object Logic (White Points)
+    # Correcting for Torus wrapping so centroids don't snap to screen center
+    t_coords = coords[triangles] # Shape (NumTri, 3, 2)
+    
+    # Reference point is the first vertex of each triangle
+    ref = t_coords[:, 0, :][:, np.newaxis, :]
+    diff = t_coords - ref
+    
+    # Adjust coordinates that wrap around boundaries
+    diff[:, :, 0] = np.where(diff[:, :, 0] > max_w/2, diff[:, :, 0] - max_w, diff[:, :, 0])
+    diff[:, :, 0] = np.where(diff[:, :, 0] < -max_w/2, diff[:, :, 0] + max_w, diff[:, :, 0])
+    diff[:, :, 1] = np.where(diff[:, :, 1] > max_h/2, diff[:, :, 1] - max_h, diff[:, :, 1])
+    diff[:, :, 1] = np.where(diff[:, :, 1] < -max_h/2, diff[:, :, 1] + max_h, diff[:, :, 1])
 
+    # Weighted center calculation
+    w = values[triangles][:, :, np.newaxis]
+    total_w = np.sum(w, axis=1)
+    # Prevent division by zero
+    safe_w = np.where(total_w == 0, 1.0, total_w)
+    
+    local_weighted = np.sum(diff * w, axis=1) / safe_w
+    final_coords = (ref[:, 0, :] + local_weighted) % [max_w, max_h]
+    
+    white_scatter.set_offsets(final_coords)
     return [scat, white_scatter]
 
-ani = animation.FuncAnimation(fig, update, frames=15, interval=30, blit=True)
+ani = animation.FuncAnimation(fig, update, frames=100, interval=30, blit=True)
 plt.show()
