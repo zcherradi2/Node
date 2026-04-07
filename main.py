@@ -5,7 +5,7 @@ import matplotlib.colors as mcolors
 
 # --- Configuration ---
 W, H = 20, 20  # Width and Height of the boundary
-RADIATION_RATE = 0.1 
+RADIATION_RATE = 0.05 
 GAMMA = 0.3
 DOT_SIZE = 50
 
@@ -42,10 +42,28 @@ for i in range(len(points)):
     indices = np.where((dist < 1.1) & (dist > 0))[0]
     neighbors_list.append(indices)
 
-# --- The rest of the code stays exactly the same ---
+# 3. Build triangle triples from the triangular lattice
+triangle_set = set()
+for i in range(len(points)):
+    neigh = neighbors_list[i]
+    for a_idx in range(len(neigh)):
+        for b_idx in range(a_idx + 1, len(neigh)):
+            j = neigh[a_idx]
+            k = neigh[b_idx]
+            if k in neighbors_list[j]:
+                d_ij = np.linalg.norm(coords[i] - coords[j])
+                d_ik = np.linalg.norm(coords[i] - coords[k])
+                d_jk = np.linalg.norm(coords[j] - coords[k])
+                if (np.isclose(d_ij, d_ik, atol=1e-3) and
+                    np.isclose(d_ij, d_jk, atol=1e-3)):
+                    triangle_set.add(tuple(sorted((i, j, k))))
+
+triangles = np.array(list(triangle_set), dtype=int)
+
 fig, ax = plt.subplots(figsize=(7, 7), facecolor='black')
 norm = mcolors.PowerNorm(gamma=GAMMA, vmin=0, vmax=0.05)
 scat = ax.scatter(coords[:, 0], coords[:, 1], c=values, s=DOT_SIZE, cmap='magma', norm=norm)
+white_scatter = ax.scatter([], [], c='white', s=12, alpha=0.8, edgecolors='none')
 plt.axis('off')
 
 def update(frame):
@@ -59,7 +77,19 @@ def update(frame):
                 delta[n_idx] += share
     values += delta
     scat.set_array(values)
-    return [scat]
 
-ani = animation.FuncAnimation(fig, update, frames=200, interval=30, blit=True)
+    # Compute weighted display points for each triangle
+    weights = values[triangles]
+    total_weight = np.sum(weights, axis=1)
+    centroid = np.mean(coords[triangles], axis=1)
+    zero_mask = total_weight == 0
+    total_weight = total_weight[:, np.newaxis]
+    total_weight[zero_mask, 0] = 1.0
+    weighted_coords = np.sum(coords[triangles] * weights[:, :, np.newaxis], axis=1) / total_weight
+    weighted_coords[zero_mask] = centroid[zero_mask]
+    white_scatter.set_offsets(weighted_coords)
+
+    return [scat, white_scatter]
+
+ani = animation.FuncAnimation(fig, update, frames=15, interval=30, blit=True)
 plt.show()
